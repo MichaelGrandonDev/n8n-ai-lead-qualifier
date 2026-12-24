@@ -1,0 +1,98 @@
+{
+  "name": "Monitoreo de Errores — Alerta en Slack",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "e7700001-0000-4000-8000-000000000001",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Formatear Alerta (JS)\n// El Error Trigger entrega datos distintos según si falló la ejecución\n// o si falló el propio trigger. Este código contempla ambos casos.\n\nconst TZ = 'America/Buenos_Aires';\n\nconst formatDate = (iso) => {\n  const d = iso ? new Date(iso) : new Date();\n  try {\n    return new Intl.DateTimeFormat('es-AR', {\n      timeZone: TZ,\n      dateStyle: 'short',\n      timeStyle: 'medium',\n    }).format(d) + ' (hora Argentina)';\n  } catch (e) {\n    return d.toISOString();\n  }\n};\n\nreturn $input.all().map((item) => {\n  const data = item.json ?? {};\n  const execution = data.execution ?? {};\n  const trigger = data.trigger ?? {};\n  const error = execution.error ?? trigger.error ?? {};\n  const workflowName = data.workflow?.name ?? 'Workflow sin nombre';\n  const nodeName = execution.lastNodeExecuted ?? trigger.name ?? 'Nodo desconocido';\n  const message = error.message ?? 'Sin mensaje de error';\n  const description = error.description ?? '';\n  const executionId = execution.id ?? 'n/a';\n  const executionUrl = execution.url ?? '';\n  const when = formatDate(execution.startedAt ?? trigger.timestamp);\n\n  const lines = [\n    ':rotating_light: *Error en n8n*',\n    '*Workflow:* ' + workflowName,\n    '*Nodo:* ' + nodeName,\n    '*Error:* ' + message,\n  ];\n  if (description) lines.push('*Detalle:* ' + description);\n  lines.push('*Ejecución:* ' + executionId);\n  lines.push('*Fecha:* ' + when);\n  if (executionUrl) lines.push('<' + executionUrl + '|Ver ejecución en n8n>');\n\n  return {\n    json: {\n      workflowName,\n      nodeName,\n      message,\n      description,\n      executionId,\n      executionUrl,\n      when,\n      slackText: lines.join('\\n'),\n    },\n  };\n});\n"
+      },
+      "id": "e7700001-0000-4000-8000-000000000002",
+      "name": "Formatear Alerta (JS)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        300,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_ERROR_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: $json.slackText }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e7700001-0000-4000-8000-000000000003",
+      "name": "Notificar Error en Slack",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        600,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## Monitoreo de errores\nSe asigna como **Error workflow** en *Settings* del flujo principal.\n\nCuando una ejecución falla (API caída, credencial vencida, planilla sin permisos), arma una alerta legible y la publica en un canal de Slack de errores usando `$env.SLACK_ERROR_WEBHOOK_URL`.",
+        "height": 300,
+        "width": 860,
+        "color": 2
+      },
+      "id": "e7700001-0000-4000-8000-000000000004",
+      "name": "Nota · Monitoreo",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -40,
+        80
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Formatear Alerta (JS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatear Alerta (JS)": {
+      "main": [
+        [
+          {
+            "node": "Notificar Error en Slack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

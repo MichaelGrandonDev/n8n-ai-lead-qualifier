@@ -1,0 +1,626 @@
+{
+  "name": "Sistema Automatizado de Calificación de Leads con IA, CRM y Seguimiento",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lead-intake",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000001",
+      "name": "Webhook — Nuevo Lead",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "b7c2e9d4-1f3a-4c5b-8d6e-7a8b9c0d1e2f"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Validar y Normalizar Lead (JS)\n// Limpia y valida los datos que llegan del formulario / landing / anuncio.\n// Nunca lanza errores: si algo falta o está mal, marca isValid = false\n// y deja el motivo en validationErrors para responder 400.\n\nconst EMAIL_REGEX = /^[a-z0-9._%+-]+@[a-z0-9-]+(\\.[a-z0-9-]+)*\\.[a-z]{2,}$/i;\nconst MAX_MESSAGE_LENGTH = 3000;\n\nconst clean = (value) =>\n  String(value ?? '')\n    .replace(/\\s+/g, ' ')\n    .trim();\n\nconst cleanMultiline = (value) =>\n  String(value ?? '')\n    .replace(/\\r\\n/g, '\\n')\n    .replace(/[ \\t]+/g, ' ')\n    .trim();\n\n// Deja solo dígitos y un \"+\" inicial. Si viene sin código de país,\n// aplica el prefijo por defecto configurable con DEFAULT_PHONE_PREFIX.\nconst normalizePhone = (value, defaultPrefix) => {\n  const raw = clean(value);\n  if (!raw) return '';\n  const hasPlus = raw.startsWith('+') || raw.startsWith('00');\n  let digits = raw.replace(/\\D/g, '');\n  if (raw.startsWith('00')) digits = digits.slice(2);\n  if (!digits) return '';\n  if (hasPlus) return '+' + digits;\n  const prefix = String(defaultPrefix ?? '').replace(/\\D/g, '');\n  return prefix ? '+' + prefix + digits.replace(/^0+/, '') : digits;\n};\n\nlet defaultPrefix = '';\ntry {\n  // $env solo está disponible si N8N_BLOCK_ENV_ACCESS_IN_NODE=false.\n  defaultPrefix = $env.DEFAULT_PHONE_PREFIX || '';\n} catch (e) {\n  defaultPrefix = '';\n}\n\nreturn $input.all().map((item) => {\n  // El Webhook de n8n entrega el JSON dentro de \"body\".\n  const src = item.json.body && typeof item.json.body === 'object' ? item.json.body : item.json;\n\n  const name = clean(src.name ?? src.nombre);\n  const email = clean(src.email ?? src.correo).toLowerCase();\n  const phone = normalizePhone(src.phone ?? src.telefono ?? src.teléfono, defaultPrefix);\n  const company = clean(src.company ?? src.empresa) || 'Particular';\n  const service = clean(src.service ?? src.servicio ?? src.interest) || 'Consulta general';\n  const message = cleanMultiline(src.message ?? src.mensaje).slice(0, MAX_MESSAGE_LENGTH);\n  const budget = clean(src.budget ?? src.presupuesto) || 'No informado';\n  const source = clean(src.source ?? src.origen ?? src.utm_source) || 'Formulario web';\n\n  const errors = [];\n  if (name.length < 2) errors.push('El nombre es obligatorio (mínimo 2 caracteres).');\n  if (!email) errors.push('El email es obligatorio.');\n  else if (!EMAIL_REGEX.test(email)) errors.push('El email no tiene un formato válido.');\n  if (phone && phone.replace(/\\D/g, '').length < 8) errors.push('El teléfono parece incompleto.');\n  if (!message && service === 'Consulta general') {\n    errors.push('Contanos brevemente qué necesitás (mensaje o servicio).');\n  }\n\n  return {\n    json: {\n      leadId: 'LEAD-' + Date.now().toString(36).toUpperCase() + '-' + Math.random().toString(36).slice(2, 6).toUpperCase(),\n      receivedAt: new Date().toISOString(),\n      name,\n      email,\n      phone,\n      company,\n      service,\n      message,\n      budget,\n      source,\n      isValid: errors.length === 0,\n      validationErrors: errors,\n    },\n  };\n});\n"
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000002",
+      "name": "Validar y Normalizar Lead (JS)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        280,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0nd-lead-valido-0001",
+              "leftValue": "={{ $json.isValid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000003",
+      "name": "¿Lead Válido?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        560,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'error', message: 'Datos inválidos', errors: $json.validationErrors }) }}",
+        "options": {
+          "responseCode": 400
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000004",
+      "name": "Responder 400 — Datos Inválidos",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        560
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.openai.com/v1/chat/completions",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.OPENAI_API_KEY }}"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({\n  model: 'gpt-4o-mini',\n  temperature: 0.2,\n  response_format: { type: 'json_object' },\n  messages: [\n    {\n      role: 'system',\n      content: 'Sos un analista comercial que califica leads entrantes de negocios de servicios (clínicas, consultorios, centros terapéuticos, agencias, inmobiliarias y pymes B2B). Evaluá urgencia, intención de contratar o agendar, claridad de la necesidad y datos de contacto. Respondé únicamente con un objeto JSON válido con estas claves: score (entero de 0 a 100), priority (\"alta\", \"media\" o \"baja\"), intent (frase corta), summary (1 o 2 oraciones en español para el equipo comercial) y recommended_reply (respuesta breve, cordial y profesional en español dirigida al lead, sin prometer precios ni diagnósticos). Un score de 70 o más significa que conviene contactar al lead hoy mismo.'\n    },\n    {\n      role: 'user',\n      content: 'Calificá este lead:\\n' + JSON.stringify({\n        nombre: $json.name,\n        email: $json.email,\n        telefono: $json.phone,\n        empresa: $json.company,\n        servicio: $json.service,\n        mensaje: $json.message,\n        presupuesto: $json.budget,\n        origen: $json.source\n      })\n    }\n  ]\n}) }}",
+        "options": {
+          "timeout": 30000
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000005",
+      "name": "Calificar Lead con IA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        960,
+        300
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 2000,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parsear Scoring IA (JS)\n// Lee la respuesta de OpenAI y la convierte en campos confiables.\n// Si el modelo devuelve algo mal formado, aplica un fallback conservador\n// (lead \"tibio\", revisión manual) para que el pipeline nunca se caiga.\n\nconst lead = $('Validar y Normalizar Lead (JS)').first().json;\nconst response = $input.first().json ?? {};\n\nconst FALLBACK_SCORE = 50;\nconst VALID_PRIORITIES = ['alta', 'media', 'baja'];\n\nconst stripCodeFences = (text) =>\n  String(text)\n    .trim()\n    .replace(/^\\`\\`\\`(?:json)?/i, '')\n    .replace(/\\`\\`\\`$/, '')\n    .trim();\n\nconst clampScore = (value) => {\n  const n = Number(value);\n  if (!Number.isFinite(n)) return null;\n  return Math.max(0, Math.min(100, Math.round(n)));\n};\n\nconst priorityFromScore = (score) => {\n  if (score >= 70) return 'alta';\n  if (score >= 40) return 'media';\n  return 'baja';\n};\n\nconst text = (value, fallback) => {\n  const s = typeof value === 'string' ? value.trim() : '';\n  return s || fallback;\n};\n\nlet parsed = null;\nlet parseNote = '';\n\ntry {\n  const content = response?.choices?.[0]?.message?.content;\n  if (content === undefined || content === null) {\n    throw new Error('La respuesta de IA no trae choices[0].message.content');\n  }\n  parsed = typeof content === 'string' ? JSON.parse(stripCodeFences(content)) : content;\n  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {\n    throw new Error('El contenido de IA no es un objeto JSON');\n  }\n} catch (error) {\n  parsed = {};\n  parseNote = 'Fallback aplicado: ' + (error && error.message ? error.message : String(error));\n}\n\nconst parsedScore = clampScore(parsed.score);\nif (parsedScore === null && !parseNote) {\n  parseNote = 'Fallback aplicado: score ausente o no numérico';\n}\nconst score = parsedScore === null ? FALLBACK_SCORE : parsedScore;\nconst aiFallback = Boolean(parseNote);\n\nconst rawPriority = String(parsed.priority ?? '').trim().toLowerCase();\nconst priority = !aiFallback && VALID_PRIORITIES.includes(rawPriority)\n  ? rawPriority\n  : priorityFromScore(score);\n\nconst firstName = (lead.name || '').split(' ')[0] || '';\n\nreturn [\n  {\n    json: {\n      ...lead,\n      score,\n      priority,\n      segment: score >= 70 ? 'caliente' : score >= 40 ? 'tibio' : 'frio',\n      intent: text(parsed.intent, 'No determinado'),\n      summary: text(\n        parsed.summary,\n        'No se pudo interpretar la respuesta de la IA. Revisar el lead manualmente.'\n      ),\n      recommended_reply: text(\n        parsed.recommended_reply,\n        'Hola ' + firstName + ', gracias por escribirnos. Recibimos tu consulta y una persona del equipo te va a responder a la brevedad.'\n      ),\n      aiFallback,\n      aiNote: parseNote || 'OK',\n      aiModel: response.model ?? 'desconocido',\n      status: score >= 70 ? 'Contactar hoy' : 'Nurturing',\n    },\n  },\n];\n"
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000006",
+      "name": "Parsear Scoring IA (JS)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $env.GOOGLE_SHEET_TAB || 'Leads' }}",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "fecha": "={{ $json.receivedAt }}",
+            "lead_id": "={{ $json.leadId }}",
+            "nombre": "={{ $json.name }}",
+            "email": "={{ $json.email }}",
+            "telefono": "={{ $json.phone }}",
+            "empresa": "={{ $json.company }}",
+            "servicio": "={{ $json.service }}",
+            "mensaje": "={{ $json.message }}",
+            "origen": "={{ $json.source }}",
+            "score": "={{ $json.score }}",
+            "prioridad": "={{ $json.priority }}",
+            "segmento": "={{ $json.segment }}",
+            "intencion": "={{ $json.intent }}",
+            "resumen": "={{ $json.summary }}",
+            "estado": "={{ $json.status }}",
+            "nota_ia": "={{ $json.aiNote }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "fecha",
+              "displayName": "fecha",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "lead_id",
+              "displayName": "lead_id",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "nombre",
+              "displayName": "nombre",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "email",
+              "displayName": "email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "telefono",
+              "displayName": "telefono",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "empresa",
+              "displayName": "empresa",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "servicio",
+              "displayName": "servicio",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "mensaje",
+              "displayName": "mensaje",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "origen",
+              "displayName": "origen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "score",
+              "displayName": "score",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "prioridad",
+              "displayName": "prioridad",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "segmento",
+              "displayName": "segmento",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "intencion",
+              "displayName": "intencion",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "resumen",
+              "displayName": "resumen",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "estado",
+              "displayName": "estado",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "nota_ia",
+              "displayName": "nota_ia",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000007",
+      "name": "Guardar Lead en CRM (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "c0nd-score-caliente-0002",
+              "leftValue": "={{ $('Parsear Scoring IA (JS)').item.json.score }}",
+              "rightValue": 70,
+              "operator": {
+                "type": "number",
+                "operation": "gte"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "looseTypeValidation": true,
+        "options": {}
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000008",
+      "name": "Enrutar por Prioridad",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1960,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.SLACK_WEBHOOK_URL }}",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ text: [\n  ':fire: *Lead caliente (' + $('Parsear Scoring IA (JS)').item.json.score + '/100)*',\n  '*Nombre:* ' + $('Parsear Scoring IA (JS)').item.json.name,\n  '*Email:* ' + $('Parsear Scoring IA (JS)').item.json.email,\n  '*Teléfono:* ' + ($('Parsear Scoring IA (JS)').item.json.phone || 'No informado'),\n  '*Empresa:* ' + $('Parsear Scoring IA (JS)').item.json.company,\n  '*Servicio:* ' + $('Parsear Scoring IA (JS)').item.json.service,\n  '*Intención:* ' + $('Parsear Scoring IA (JS)').item.json.intent,\n  '*Resumen IA:* ' + $('Parsear Scoring IA (JS)').item.json.summary,\n  '*ID:* ' + $('Parsear Scoring IA (JS)').item.json.leadId\n].join('\\n') }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000009",
+      "name": "Alerta Inmediata al Equipo (Slack)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2260,
+        140
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.EMAIL_FROM }}",
+        "toEmail": "={{ $('Parsear Scoring IA (JS)').item.json.email }}",
+        "subject": "=Tu consulta: reservá un horario cuando quieras",
+        "emailFormat": "html",
+        "html": "=<p>Hola {{ $('Parsear Scoring IA (JS)').item.json.name.split(' ')[0] }},</p>\n<p>Gracias por tu consulta sobre <strong>{{ $('Parsear Scoring IA (JS)').item.json.service }}</strong>. Queremos darte una respuesta rápida, así que te dejamos nuestra agenda para que elijas el horario que mejor te quede:</p>\n<p><a href=\"{{ $env.BOOKING_LINK }}\" style=\"display:inline-block;padding:12px 20px;background:#1f6feb;color:#ffffff;text-decoration:none;border-radius:6px;\">Reservar un horario</a></p>\n<p>Si preferís, respondé este correo y te contactamos.</p>\n<p>Saludos,<br>{{ $env.BUSINESS_NAME || 'Equipo de atención' }}</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000010",
+      "name": "Email VIP con Link de Agenda",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2540,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.EMAIL_FROM }}",
+        "toEmail": "={{ $('Parsear Scoring IA (JS)').item.json.email }}",
+        "subject": "=Recibimos tu consulta",
+        "emailFormat": "html",
+        "html": "=<p>Hola {{ $('Parsear Scoring IA (JS)').item.json.name.split(' ')[0] }},</p>\n<p>Gracias por escribirnos. Recibimos tu consulta sobre <strong>{{ $('Parsear Scoring IA (JS)').item.json.service }}</strong>.</p>\n<p>{{ $('Parsear Scoring IA (JS)').item.json.recommended_reply }}</p>\n<p>Cuando quieras avanzar, podés reservar una conversación desde acá: <a href=\"{{ $env.BOOKING_LINK }}\">{{ $env.BOOKING_LINK }}</a>.</p>\n<p>Saludos,<br>{{ $env.BUSINESS_NAME || 'Equipo de atención' }}</p>",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000011",
+      "name": "Email de Nurturing Personalizado",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        2260,
+        500
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ status: 'ok', leadId: $('Parsear Scoring IA (JS)').item.json.leadId, score: $('Parsear Scoring IA (JS)').item.json.score, priority: $('Parsear Scoring IA (JS)').item.json.priority, segment: $('Parsear Scoring IA (JS)').item.json.segment, aiFallback: $('Parsear Scoring IA (JS)').item.json.aiFallback }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000012",
+      "name": "Responder 200 — Lead Procesado",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2840,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 1 · Ingesta y validación\nEl formulario, landing o anuncio envía el lead por **POST** a `/lead-intake`.\n\nEl nodo **JavaScript** limpia espacios, normaliza el email y el teléfono, completa campos vacíos y marca `isValid`.\n\nSi faltan datos o el email es inválido → **400** con el detalle del error.",
+        "height": 700,
+        "width": 860,
+        "color": 5
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000013",
+      "name": "Nota · Ingesta y Validación",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 2 · Scoring con IA\n**OpenAI (gpt-4o-mini)** devuelve JSON estructurado: `score`, `priority`, `intent`, `summary`, `recommended_reply`.\n\nLa API key se lee de `$env.OPENAI_API_KEY` (nunca escrita en el flujo).\n\nEl parseo en **JavaScript** usa `try/catch`: si la IA responde mal, aplica un fallback y el lead queda para revisión manual.",
+        "height": 440,
+        "width": 640,
+        "color": 3
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000014",
+      "name": "Nota · Scoring IA",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        880,
+        60
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 3 · CRM y enrutamiento\nCada lead queda registrado en **Google Sheets** (CRM simple) con score, prioridad y estado.\n\n- **Score ≥ 70 (caliente):** alerta inmediata en **Slack** + email VIP con link de agenda.\n- **Score < 70 (tibio/frío):** email de nurturing personalizado con la respuesta sugerida por la IA.\n\nAl final, el webhook responde **200** con `status`, `score` y `priority`.",
+        "height": 740,
+        "width": 1500,
+        "color": 4
+      },
+      "id": "a1e4d0c2-5b3f-4e6a-9c8d-000000000015",
+      "name": "Nota · CRM y Enrutamiento",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        1580,
+        -40
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook — Nuevo Lead": {
+      "main": [
+        [
+          {
+            "node": "Validar y Normalizar Lead (JS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validar y Normalizar Lead (JS)": {
+      "main": [
+        [
+          {
+            "node": "¿Lead Válido?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "¿Lead Válido?": {
+      "main": [
+        [
+          {
+            "node": "Calificar Lead con IA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Responder 400 — Datos Inválidos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Calificar Lead con IA": {
+      "main": [
+        [
+          {
+            "node": "Parsear Scoring IA (JS)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parsear Scoring IA (JS)": {
+      "main": [
+        [
+          {
+            "node": "Guardar Lead en CRM (Google Sheets)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Guardar Lead en CRM (Google Sheets)": {
+      "main": [
+        [
+          {
+            "node": "Enrutar por Prioridad",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Enrutar por Prioridad": {
+      "main": [
+        [
+          {
+            "node": "Alerta Inmediata al Equipo (Slack)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Email de Nurturing Personalizado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Alerta Inmediata al Equipo (Slack)": {
+      "main": [
+        [
+          {
+            "node": "Email VIP con Link de Agenda",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email VIP con Link de Agenda": {
+      "main": [
+        [
+          {
+            "node": "Responder 200 — Lead Procesado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Email de Nurturing Personalizado": {
+      "main": [
+        [
+          {
+            "node": "Responder 200 — Lead Procesado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveManualExecutions": true,
+    "callerPolicy": "workflowsFromSameOwner"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

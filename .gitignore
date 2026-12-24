@@ -1,0 +1,17 @@
+# Secretos
+.env
+.env.*
+!.env.example
+
+# n8n local
+.n8n/
+n8n_data/
+
+# Dependencias y sistema
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+
+# Salidas temporales de pruebas
+tmp/
